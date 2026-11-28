@@ -26,7 +26,16 @@ function supportsCurrentPlatform(item) {
 }
 
 function show(message) { status.textContent = message; }
+function installErrorOutcome(error) {
+  const message = String(error?.message || '');
+  if (/(?:signed_extension_|webstore_)confirmation_timed_out/.test(message)) return 'timed_out';
+  if (/confirmation_(?:dismissed|source_stopped|source_changed)|cancel/i.test(message)) return 'cancelled';
+  return 'failed';
+}
 function installErrorMessage(error, item, action = '安装') {
+  const outcome = installErrorOutcome(error);
+  if (outcome === 'cancelled') return `${action}已取消，未提交变更，可重新发起。`;
+  if (outcome === 'timed_out') return `${action}等待确认超时，未提交变更，请重新发起。`;
   const original = String(error?.message || 'install_failed');
   const code = original.match(/\(([a-z][a-z0-9_]+)\)\s*$/)?.[1] || original;
   const responseRules = item.requirements?.responseStageRules || 0;
@@ -84,8 +93,10 @@ function canUpdateSigned(item) {
   return installMode(item) === 'signed' && typeof window.chrome?.nomadSignedExtensions?.update === 'function';
 }
 function operationError(item) {
-  return statusErrors.get(item.id) || (installed.get(item.id)?.mode &&
-    installed.get(item.id).mode !== installMode(item) ? '该 ID 已通过其他通道安装，请使用对应通道的包或在浏览器扩展管理页处理' : null);
+  const current = installed.get(item.id);
+  if (current?.mode === 'read-only') return '请在浏览器扩展管理页处理手动导入的扩展';
+  return statusErrors.get(item.id) || (current && current.mode !== installMode(item)
+    ? '该 ID 已通过其他通道安装，请使用对应通道的包或在浏览器扩展管理页处理' : null);
 }
 function catalogFileAllowed(item) {
   return installMode(item) !== 'catalog' || item.isLatest !== false;
@@ -135,6 +146,8 @@ function signedStatus(item, result) {
     if (result[field] != null && typeof result[field] !== 'string')
       throw new Error(`浏览器返回的 ${field} 字段类型无效`);
   }
+  if (result.installSource != null && !['manual', 'store', 'unknown'].includes(result.installSource))
+    throw new Error('浏览器返回了未知安装来源');
   return { ...result, product: result.product || null, version: result.version || null };
 }
 async function fetchJson(url) {
@@ -205,6 +218,7 @@ function beginInstallProgress(item, operation, tracked, ready = false) {
   currentOperation = operation;
   progressPanel.hidden = false;
   progressPanel.dataset.result = 'pending';
+  delete progressPanel.dataset.reason;
   progressHeading.textContent = `${item.name} · ${operation === 'update_check' ? '升级包准备进度' : operation === 'update' ? '升级进度' : '安装进度'}`;
   downloadProgress.hidden = true;
   setInstallStage(ready ? 'installing' : tracked ? 'preparing' : 'unknown');
@@ -229,7 +243,10 @@ function finishInstallProgress(result) {
   }
 }
 function finishInstallError(error) {
-  finishInstallProgress(/cancel/i.test(error?.message || '') ? 'cancelled' : 'failed');
+  const outcome = installErrorOutcome(error);
+  finishInstallProgress(outcome === 'cancelled' ? 'cancelled' : 'failed');
+  progressPanel.dataset.reason = outcome;
+  if (outcome === 'timed_out') progressNote.textContent = '等待确认超时，尚未提交安装或升级，请重新发起。';
 }
 function trackProgress(item, operation, fallback, api = window.chrome?.webstorePrivate) {
   if (typeof api?.getOperationProgress !== 'function') return null;
@@ -299,6 +316,7 @@ function render() {
     const current = installed.get(item.id);
     const upgrade = current?.version && newer(item.version, current.version);
     const mode = installMode(item);
+    const unavailable = operationError(item);
     const row = rows.insertRow();
     const title = row.insertCell();
     title.textContent = item.name;
@@ -317,14 +335,22 @@ function render() {
     title.append(identity);
     row.insertCell().textContent = item.version;
     row.insertCell().textContent = formatBytes(item.size);
-    row.insertCell().textContent = !catalogReady ? '状态未确认' : !mode ? '无法读取' : operationError(item) || (!current ? '未安装' : upgrade ? `已安装 ${current.version}，${catalogFileAllowed(item) ? '可升级' : '本包较新，仅供下载'}` :
-      `已安装${current.version ? ` ${current.version}` : '（版本未知）'}${current.enabled ? '' : '（已停用）'}`);
+    const state = row.insertCell();
+    if (!catalogReady) state.textContent = '状态未确认';
+    else if (current?.manualImport) {
+      const version = current.version ? ` ${current.version}` : '';
+      state.textContent = `已安装${version}（手动导入${current.enabled ? '' : '，已停用'}）`;
+    } else if (!mode) state.textContent = '无法读取';
+    else if (unavailable) state.textContent = unavailable;
+    else if (!current) state.textContent = '未安装';
+    else if (upgrade) state.textContent = `已安装 ${current.version}，${catalogFileAllowed(item) ? '可升级' : '本包较新，仅供下载'}`;
+    else state.textContent = `已安装${current.version ? ` ${current.version}` : '（版本未知）'}${current.enabled ? '' : '（已停用）'}`;
     const actions = row.insertCell();
     if (!catalogReady) actions.textContent = '请刷新目录后重试';
-    else if (!mode || operationError(item)) {
-      actions.textContent = operationError(item) ? '请在对应通道操作或刷新重试' : unavailableMessage(item);
+    else if (!mode || unavailable) {
+      actions.textContent = unavailable || unavailableMessage(item);
     } else if (!catalogFileAllowed(item)) {
-      actions.textContent = '目录通道仅支持默认包';
+      actions.textContent = '目录通道仅支持安装或升级到默认包';
     } else if (!current) actions.append(button('安装', () => void install(item)));
     else {
       if (upgrade && canUpdate(item)) actions.append(prepared.get(item.id) === item.sha256
@@ -370,7 +396,10 @@ async function refresh({ internal = false } = {}) {
       try {
         const all = await readChrome(chrome.management, 'getAll');
         if (!Array.isArray(all)) throw new Error('安装状态响应格式无效');
-        installed = new Map(all.filter(item => item.type === 'extension').map(item => [item.id, { ...item, mode: 'catalog' }]));
+        installed = new Map(all.filter(item => item.type === 'extension').map(item => {
+          const manualImport = item.installType === 'sideload';
+          return [item.id, { ...item, manualImport, mode: manualImport && item.mayDisable === false ? 'read-only' : 'catalog' }];
+        }));
       } catch (error) {
         for (const item of packages.filter(item => installMode(item) === 'catalog'))
           statusErrors.set(item.id, `读取安装状态失败：${error.message}`);
@@ -382,6 +411,8 @@ async function refresh({ internal = false } = {}) {
         const result = signedStatus(item, await readChrome(chrome.nomadSignedExtensions, 'getStatus', item.id));
         if (result.state !== 'absent') installed.set(item.id, {
           version: result.version, product: result.product, enabled: result.state === 'installed', mode: 'signed',
+          manualImport: result.installSource === 'manual'
+            || (result.installSource == null && installed.get(item.id)?.manualImport === true),
         });
       } catch (error) { statusErrors.set(item.id, `读取安装状态失败：${error.message}`); }
     }));
@@ -401,7 +432,7 @@ async function refreshAfter(message) {
   show(refreshed ? message : `${message}目录刷新失败，请点击刷新重试。`);
 }
 async function install(item) {
-  if (busy || !catalogReady || !installMode(item) || operationError(item) || !catalogFileAllowed(item)) return;
+  if (busy || !catalogReady || !installMode(item) || installed.has(item.id) || operationError(item) || !catalogFileAllowed(item)) return;
   if (installMode(item) === 'signed') return installSigned(item);
   const fallback = '等待浏览器核验与确认…';
   const progress = trackProgress(item, 'install', fallback);
@@ -452,6 +483,7 @@ async function installSigned(item, operation = 'install') {
     installedReceipt = true;
     const current = signedStatus(item, await readChrome(chrome.nomadSignedExtensions, 'getStatus', item.id));
     if (!['installed', 'disabled'].includes(current.state) ||
+        operation === 'install' && current.installSource === 'manual' ||
         current.product !== null && current.product !== item.signedProduct ||
         current.version !== null && current.version !== item.version)
       throw new Error(`${action}状态尚未确认，请刷新重试`);

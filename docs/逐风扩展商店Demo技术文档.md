@@ -64,7 +64,7 @@ flowchart TD
 | 进度 getter | `nomadSignedExtensions.getOperationProgress` | `webstorePrivate.getOperationProgress` |
 | 已安装状态 | `nomadSignedExtensions.getStatus` | `management.getAll`；内核还提供 `getExtensionStatus` |
 | 网页卸载 | `nomadSignedExtensions.uninstall` | `management.uninstall` |
-| 网页更新 | 当前没有 `checkUpdate/applyUpdate` | `webstorePrivate.checkUpdate/applyUpdate` |
+| 网页更新 | `nomadSignedExtensions.update` | `webstorePrivate.checkUpdate/applyUpdate` |
 
 目录通道由逐风启动的 KernelHost 设置固定 Demo 环境，renderer 使用对应 gallery 参数。它在 Production、Test、Development 中可用，不能笼统写成仅 Test 支持。`localhost`、其他 127/8 地址、IPv6、任意域名及其他 HTTP 端口均不满足当前目录商店规则。签名通道的 Test HTTP 规则允许 RFC1918 IPv4 的其他端口，但不包含 HTTP loopback。[内核来源规则][kernel-origin]、[宿主来源规则][signed-context]、[启动环境][host-env]。
 
@@ -260,7 +260,7 @@ Google 和 Edge 商店由同一服务适配，但不属于 Demo 的选包后端�
 {
   progress: {
     operationId: '本次操作的非零 UUID',
-    operation: 'install',       // 目录更新检查为 update_check；待实现签名升级为 update
+    operation: 'install',       // 目录更新检查为 update_check，签名升级为 update
     extensionId: '32位扩展ID',
     stage: 'downloading',
     receivedBytes: 524288,
@@ -292,12 +292,12 @@ Google 和 Edge 商店由同一服务适配，但不属于 Demo 的选包后端�
 
 | 项目 | 签名通道 | 目录通道 |
 | --- | --- | --- |
-| 关联对象 | install；商店已接 update，待浏览器提供 | beginInstallWithManifest3 或 checkUpdate |
+| 关联对象 | install 或 update | beginInstallWithManifest3 或 checkUpdate |
 | 回调之后能否再查询 | 终态最多保留两分钟，按需清理 | using 作用域结束即删除，不保留终态 |
 | 容量 | 最多 128 条；满时先驱逐旧终态 | 仅记录活动调用 |
 | 缺失或不属于当前文档 | 返回 `{}` | 返回 `{}` |
 | 刷新页面 | 新 document 不能读取旧任务 | 新 document 不能读取旧任务 |
-| 成功失败取消的权威来源 | 原 install / update 回调；update 待浏览器提供 | 原 begin/complete/checkUpdate/applyUpdate 回调 |
+| 成功失败取消的权威来源 | 原 install / update 回调 | 原 begin/complete/checkUpdate/applyUpdate 回调 |
 
 Demo 在调用安装后启动轮询，每次回包后等待 300 毫秒再查询。只有 downloading 计算 `floor(receivedBytes / totalBytes * 100)`，上限为 100；无总大小时使用不定进度条和已接收大小。校验与安装不分配模拟百分比。快速下载和短暂阶段可能被轮询跳过。
 
@@ -305,11 +305,11 @@ Demo 在调用安装后启动轮询，每次回包后等待 300 毫秒再查询�
 
 ## 8 状态刷新与卸载
 
-签名 `getStatus(id)` 返回 `absent/installed/disabled` 与 extensionId；product、version 在 schema 中为可选。Demo 对 ID 和状态严格验证，允许缺少元数据或空值；版本缺失时显示版本未知并停止版本比较。刷新状态时不要求已安装 product 与当前目录 product 相等；新装成功回执仍必须与本次所选包的 ID、product 和 version 一致。
+签名 `getStatus(id)` 返回 `absent/installed/disabled` 与 extensionId。可选字段包括 product、version 和 installSource。安装来源为 `manual`、`store` 或 `unknown`。同 ID 的各包共用一份状态，手动导入显示已安装版本及“手动导入”。缺少版本时停止版本比较。新装成功回执须与本次所选包的 ID、product 和 version 一致。
 
-签名状态和卸载按扩展 ID 及 `special-signed` 来源筛选，当前服务不要求调用网页 origin 等于原 SignedInstallOrigin。卸载需要当前网页的真实点击和浏览器确认。进度查询仍执行严格的文档与来源隔离，不能据状态接口的查询范围推断进度范围。
+签名状态、升级和卸载按扩展 ID 查询，并由宿主验签已装包。通过验签的手动导入包可使用签名通道升级和卸载。升级验证发布者密钥一致、版本递增，并保留首次安装来源。更新和卸载需要当前网页的真实点击和浏览器确认。进度查询按操作发起文档、来源和 Profile 隔离。
 
-目录的历史 `127.0.0.1` 来源保留原管理范围；新增局域网来源的枚举、卸载和更新受来源限制。当前服务的 `Visible` 判断为 `extension.CatalogOrigin == context.Origin`。这里的 WebStoreInstalledExtension.CatalogOrigin 由持久化收据的 InstallSource 反推；收据自身的 LocalExtensionSource.CatalogOrigin 是 MiVPN 目录绑定使用的另一字段，不能只看该字段为空就判断普通目录包缺失来源。
+目录的历史 `127.0.0.1` 来源保留原管理范围。局域网目录可以管理本来源安装的扩展。它还能通过 `management.getAll` 读取手动导入的 AI 搜片的 ID、版本和启停状态，该记录标记为 `installType: "sideload"` 和 `mayDisable: false`。网页展示版本及来源，升级和卸载可在浏览器扩展管理页发起。普通目录的 CatalogOrigin 由收据的 InstallSource 推导。
 
 签名安装成功后，网页核对回执，调用 getStatus，再刷新目录。若浏览器已有成功回执但状态查询失败，页面显示安装已完成但状态待确认，避免把已完成安装误报为普通安装失败。目录读取失败时保留旧列表，但关闭安装等操作入口。网页的目录请求超时为 10 秒，状态读取超时为 15 秒；安装和卸载结果等待原生回调。[状态与互斥][demo-refresh]。
 
@@ -326,18 +326,16 @@ Demo 在调用安装后启动轮询，每次回包后等待 300 毫秒再查询�
 5. 另一次用户点击调用 applyUpdate。新增权限会再次确认，预检指纹与已安装快照再次核对；扩展页面或其他运行时占用可能使应用延期。
 6. 激活并提交成功返回 true；网页刷新状态。失败、取消、延期或过期不能当成已升级。applyUpdate 当前没有接入上述 operationId 轮询。
 
-### 9.1 签名通道升级接入（2026-11-26，仅商店）
+### 9.1 签名通道升级
 
-本轮商店已接入可选的 `chrome.nomadSignedExtensions.update(details, callback)`，**当前核对的桌面宿主与内核尚未实现此方法**。新接口为待浏览器团队配套的合同，本轮没有修改两个仓库。不能把网页模拟桥测试或函数存在的检测等同于原生升级交付。
+桌面浏览器提供 `chrome.nomadSignedExtensions.update(details, callback)`，支持同 ID 的已验签扩展原地升级。
 
 - 显示条件：签名通道、已安装版本已知、目录版本严格更高、update 方法存在。缺少方法时说明浏览器尚不支持原地升级，保留卸载入口，不自动卸载。
 - 点击同步调用 update；参数沿用 install 的 extensionId、同源 packageUrl、expectedSha256、可选 operationId。UUID 每次新建，进度来自同命名空间 getter，三重身份匹配外还要求 operation 为 update。
 - 回调成功必须匹配所选包的 ID、product、version，再核对 getStatus。状态待确认单独提示，不重复升级。失败/取消通过原回调与错误码展示，查询失败只影响进度，不替代升级结果。
 - 已实现前端测试覆盖旧浏览器回退、同版/低版/版本未知、不经过卸载、重复点击、实际传参、正常/未知大小进度、任务串扰、失败/取消/重试、坏回执与状态未确认。测试使用模拟浏览器桥，未安装原生扩展。
 
-浏览器宿主仍需追加 update 分发、Foundation 和共享 KernelHost 精确能力与超时登记；校验已安装来源、真实旧包快照、严格版本递增、发布者身份连续性或明确的密钥轮换策略；保留数据与启停状态；新包继续通过验签、摘要、平台、DNR、权限确认与原子事务。取消、文档失效和失败均需回滚后才释放锁，提交后才回调成功。
-
-内核仍需追加 JSON schema/feature/精确成员及校验转发，update 应与 install 同样要求当前顶层受允许来源、Profile、真实手势及同源包地址；进度 operation 枚举新增 update。不新增网站 HTTP 安装/升级写接口。完整合同见在线接口文档的“签名插件升级合同”。签名安装记录不进入目录更新队列；不能因为包来自相同服务器而混用两类更新。[更新服务][update-service]。
+宿主绑定已装快照并检查发布者密钥，新包经过验签、摘要、平台、DNR 和权限校验。取消、文档失效和失败触发回滚，提交成功后返回回执。内核校验当前顶层文档、允许来源、Profile、真实手势和同源包地址。目录与签名更新按各自的安装记录处理。[更新服务][update-service]。
 
 ## 10 启停与运行地址
 

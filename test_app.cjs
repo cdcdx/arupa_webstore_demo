@@ -53,7 +53,7 @@ function signedBrowser(options = {}) {
         chrome.runtime.lastError = { message: options.error };
         cb(); delete chrome.runtime.lastError; return;
       }
-      current = { extensionId: signed.id, state: 'installed', product: signed.signedProduct, version: signed.version };
+      current = { extensionId: signed.id, state: 'installed', product: signed.signedProduct, version: signed.version, installSource: 'store' };
       cb({ ...current, ...(options.badReceipt && { extensionId: ordinary.id }) });
     },
     uninstall(id, cb) { calls.push(['uninstall', id]); current = { extensionId: id, state: 'absent' }; cb(); },
@@ -64,8 +64,7 @@ function signedBrowser(options = {}) {
       chrome.runtime.lastError = { message: options.updateError };
       cb(); delete chrome.runtime.lastError; return;
     }
-    current = { extensionId: signed.id, state: current.state === 'disabled' ? 'disabled' : 'installed',
-      product: signed.signedProduct, version: signed.version };
+    current = { ...current, product: signed.signedProduct, version: signed.version };
     cb({ ...current, ...options.updateReceipt });
   };
   return { chrome, calls };
@@ -114,7 +113,7 @@ function signedBrowser(options = {}) {
     const fixture = signedBrowser({ error });
     const failed = await page(fixture.chrome);
     await failed.context.install(signed);
-    assert.match(failed.status(), new RegExp(error));
+    assert.match(failed.status(), error.includes('cancel') ? /已取消/ : new RegExp(error));
     assert.equal(failed.buttons(0)[0].textContent, '安装');
     assert.equal(failed.buttons(0)[0].disabled, false);
   }
@@ -156,6 +155,43 @@ function signedBrowser(options = {}) {
   assert.ok(oldUpdatePage.actions(0).children.some(text => typeof text === 'string' && /发现新版本.*支持升级接口/.test(text)));
   await oldUpdatePage.context.updateSigned(signed);
   assert.match(oldUpdatePage.status(), /尚不支持签名插件原地升级/);
+
+  const importedStatus = { extensionId: signed.id, state: 'installed', version: '0.2.8', installSource: 'manual' };
+  const aiSearch = { ...signed, version: '0.2.8' };
+  const handInstalled = signedBrowser({ initialStatus: importedStatus, supportUpdate: true });
+  const imported = await page(handInstalled.chrome, [aiSearch, signed]);
+  assert.equal(imported.nodes['#packages'].children[0].children[3].textContent, '已安装 0.2.8（手动导入）');
+  assert.deepEqual(imported.buttons(0).map(button => button.textContent), ['卸载']);
+  assert.deepEqual(imported.buttons(1).map(button => button.textContent), ['升级', '卸载']);
+  await imported.context.install(aiSearch);
+  assert.equal(handInstalled.calls.some(([name]) => name === 'install'), false);
+  await imported.context.updateSigned(signed);
+  assert.equal(imported.nodes['#packages'].children[0].children[3].textContent, '已安装 1.0（手动导入）');
+  await imported.context.uninstall(signed);
+  assert.equal(imported.buttons(0)[0].textContent, '安装');
+
+  const readOnlyCalls = [];
+  const localInventory = { runtime: {}, management: {
+    getAll: cb => cb([{ id: signed.id, type: 'extension', version: '0.2.8', enabled: true,
+      mayDisable: false, installType: 'sideload' }]),
+    uninstall: () => readOnlyCalls.push('uninstall'),
+  }, webstorePrivate: {
+    beginInstallWithManifest3: () => readOnlyCalls.push('begin'),
+    completeInstall: () => readOnlyCalls.push('complete'),
+    checkUpdate: () => readOnlyCalls.push('checkUpdate'),
+    applyUpdate: () => readOnlyCalls.push('applyUpdate'),
+  } };
+  const importedLocal = await page(localInventory, [aiSearch, signed]);
+  for (let row = 0; row < 2; row++) {
+    assert.equal(importedLocal.nodes['#packages'].children[row].children[3].textContent, '已安装 0.2.8（手动导入）');
+    assert.equal(importedLocal.buttons(row).length, 0);
+    assert.match(importedLocal.actions(row).textContent, /浏览器扩展管理页/);
+  }
+  await importedLocal.context.install(aiSearch);
+  await importedLocal.context.checkUpdate(signed);
+  await importedLocal.context.applyUpdate(signed);
+  await importedLocal.context.uninstall(aiSearch);
+  assert.deepEqual(readOnlyCalls, []);
   assert.equal(oldUpdateBrowser.calls.filter(([method]) => ['install', 'uninstall', 'update'].includes(method)).length, 0);
 
   for (const state of ['installed', 'disabled']) {
@@ -190,7 +226,7 @@ function signedBrowser(options = {}) {
     const fixture = signedBrowser({ supportUpdate: true, initialStatus: previous, updateError: error });
     const failedUpdate = await page(fixture.chrome, [signed]);
     await failedUpdate.context.updateSigned(signed);
-    assert.match(failedUpdate.status(), new RegExp('升级失败：' + error));
+    assert.match(failedUpdate.status(), error.includes('cancel') ? /升级已取消/ : new RegExp('升级失败：' + error));
     assert.equal(failedUpdate.nodes['#install-progress'].dataset.result, error.includes('cancelled') ? 'cancelled' : 'failed');
     assert.equal(failedUpdate.buttons(0)[0].textContent, '升级');
     assert.equal(failedUpdate.buttons(0)[0].disabled, false);
@@ -270,7 +306,7 @@ function signedBrowser(options = {}) {
     }
     finish(); await pending;
     assert.equal(timers.size, 0);
-    assert.match(upgradePage.status(), outcome === 'cancel' ? /升级失败.*cancelled/ : /升级成功/);
+    assert.match(upgradePage.status(), outcome === 'cancel' ? /升级已取消/ : /升级成功/);
     if (outcome === 'cancel') {
       const retry = upgradePage.context.updateSigned(signed);
       assert.notEqual(snapshot.operationId, firstId, 'retry creates a fresh operation ID');
@@ -471,7 +507,7 @@ function signedBrowser(options = {}) {
     assert.equal(timers.size, 0);
     assert.equal(progressPage.nodes['#download-progress'].hidden, true);
     assert.equal(progressPage.nodes['#status'].dataset.stage, undefined);
-    assert.match(progressPage.status(), outcome === 'cancel' ? /confirmation_cancelled/ : /安装成功/);
+    assert.match(progressPage.status(), outcome === 'cancel' ? /已取消/ : /安装成功/);
     assert.deepEqual(steps(), outcome === 'cancel' ? ['done', 'done', 'cancelled'] : ['done', 'done', 'done']);
     assert.equal(progressPage.nodes['#install-progress'].dataset.result, outcome === 'cancel' ? 'cancelled' : 'success');
   }
@@ -703,7 +739,18 @@ function signedBrowser(options = {}) {
   assert.match(context.installErrorMessage(new Error('dnr_package_invalid'), ordinary), /具体原因尚未确认/);
   assert.match(context.installErrorMessage(new Error('signed_extension_restart_required'), ordinary),
     /完全退出并重新启动浏览器/);
-  assert.equal(context.installErrorMessage(new Error('user_cancelled'), adguard), '安装失败：user_cancelled');
+  assert.equal(context.installErrorMessage(new Error('user_cancelled'), adguard), '安装已取消，未提交变更，可重新发起。');
+  for (const reason of ['cancelled', 'dismissed', 'source_stopped', 'source_changed']) {
+    const error = new Error(`Operation ended (signed_extension_confirmation_${reason})`);
+    assert.equal(context.installErrorOutcome(error), 'cancelled');
+    assert.match(context.installErrorMessage(error, ordinary, '升级'), /升级已取消/);
+  }
+  const timeout = new Error('Confirmation expired (signed_extension_confirmation_timed_out)');
+  assert.equal(context.installErrorOutcome(timeout), 'timed_out');
+  assert.match(context.installErrorMessage(timeout, ordinary, '升级'), /等待确认超时/);
+  context.finishInstallError(timeout);
+  assert.equal(local.nodes['#install-progress'].dataset.reason, 'timed_out');
+  assert.match(local.nodes['#progress-note'].textContent, /尚未提交/);
   assert.equal(context.formatBytes(841), '841 B');
   assert.equal(context.formatBytes(850944), '831 KB');
   assert.equal(context.formatBytes(undefined), '—');

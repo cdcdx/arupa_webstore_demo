@@ -79,6 +79,8 @@ python3 server.py --open --browser /path/to/arupa-browser
 
 安装由点击直接触发 `install({ extensionId, packageUrl, expectedSha256 }, callback)`。包 URL 与页面同源，附带平台与 SHA-256，成功回执核对 ID、product 和版本，再通过 `getStatus` 确认已安装状态。状态查询的 product、version 为可选信息；刷新时不要求已安装产品标识与商店当前包一致，缺少版本时显示“已安装（版本未知）”。卸载使用同一命名空间的 `uninstall`，浏览器保留原生确认。包内元数据只是路由提示，发布签名和资源摘要仍必须由浏览器验证；商店不会给普通 CRX 伪造发布签名。
 
+`getStatus` 可返回 `installSource: "manual" | "store" | "unknown"`。用户手动导入已验签的扩展后，目录显示已安装版本和“手动导入”，仍可通过签名通道升级或卸载。升级保留首次安装来源。只开放普通目录接口的局域网浏览器也会通过 `management.getAll` 显示手动导入的 AI 搜片，操作入口在浏览器扩展管理页。
+
 新版 `chrome.nomadSignedExtensions.install()` 支持可选 `operationId`（每次操作新建一个非零 UUID，例如 `crypto.randomUUID()`）。在用户点击中直接传给 install，然后使用 `chrome.nomadSignedExtensions.getOperationProgress(operationId, callback)` 每 300 毫秒查询。install 回调仍返回最终结果；`getStatus()` 仍查询已安装/未安装/停用状态。
 
 查询返回 `{ progress?: { operationId, operation: 'install', extensionId, stage, receivedBytes, totalBytes?, errorCode? } }`。下载字节来自浏览器宿主实际读取的包数据；总大小未知时省略 totalBytes，Demo 显示已接收字节和不定进度。仅 downloading 阶段计算百分比；100% 表示下载完毕，随后仍需验签、兼容性预检、权限确认、安装和提交。失败/取消发生回滚时，先显示 rolling_back，再进入 failed/cancelled，只有 completed 和 install 成功回调表示安装完成。
@@ -95,7 +97,7 @@ python3 server.py --open --browser /path/to/arupa-browser
 
 签名插件的升级入口已在商店侧接入：目录版本高于已安装版本，且浏览器实际提供 `chrome.nomadSignedExtensions.update(details, callback)` 时显示“升级”。参数沿用 install 的 extensionId、同源 packageUrl、expectedSha256 和可选 operationId，进度通过原 getter 查询，但 operation 必须为 `update`。成功回调仍须返回完整的 extensionId/product/version，网页核对后再刷新状态；失败和取消保留原回调，不自动卸载或降级调用 install。已安装版本未知、同版本或浏览器版本更高时不提供升级操作。
 
-**交付边界（2026-11-26）：本轮仅完成商店接入。当前核对的桌面宿主和内核尚未提供 update 方法，仍需浏览器团队实现并打包交付。** 缺少方法的浏览器显示“当前浏览器尚不支持签名插件原地升级”；仅刷新商店不能增加浏览器能力。宿主需实现有回滚的同 ID 升级、版本/签名/权限校验及数据保留，内核需开放 schema、校验与转发，详见 `/docs` 中的待实现合同。网页测试使用模拟桥验证此合同，不代表原生升级已经完成。
+桌面签名宿主会校验已装包和候选包的发布签名、扩展 ID 及版本，并在用户确认后提交升级。升级保留扩展数据、启停状态和安装来源。旧版浏览器缺少 update 时继续显示能力提示。
 
 网页请求 `/api/catalog?platform=...&all=1` 后，按 UA 对应的平台过滤 `platforms`：iPhone/iPad/iPod 为 iOS，Macintosh UA 且触控点大于 1 的 iPadOS 桌面模式也为 iOS，Android UA 为 Android，其余归桌面。仅显示 platforms 数组包含当前平台的包；字段缺失、格式无效、空数组或不含当前平台时隐藏。通用扩展由目录标记为 desktop/android/ios，继续在三端展示。状态栏显示识别平台、可见文件/ID 数和隐藏文件数，无匹配时显示空状态。
 

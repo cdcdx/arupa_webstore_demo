@@ -350,7 +350,7 @@ function render() {
     else if (!mode || unavailable) {
       actions.textContent = unavailable || unavailableMessage(item);
     } else if (!catalogFileAllowed(item)) {
-      actions.textContent = '目录通道仅支持安装或升级到默认包';
+      actions.textContent = '目录通道仅支持默认包';
     } else if (!current) actions.append(button('安装', () => void install(item)));
     else {
       if (upgrade && canUpdate(item)) actions.append(prepared.get(item.id) === item.sha256
@@ -364,7 +364,7 @@ function render() {
     }
     if (typeof item.file === 'string') {
       const download = document.createElement('a');
-      download.textContent = '下载 CRX';
+      download.textContent = '下载';
       download.href = packageUrl(item, true).href;
       download.download = item.file;
       download.className = 'package-download';

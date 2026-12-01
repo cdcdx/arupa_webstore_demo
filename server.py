@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -80,6 +81,15 @@ def lan_ip() -> str | None:
     return None
 
 
+def lan_store_url(port: int) -> str | None:
+    if (ip := lan_ip()) is None:
+        return None
+    address = ipaddress.IPv4Address(ip)
+    if any(address in ipaddress.IPv4Network(subnet) for subnet in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")):
+        return f"http://{ip}:{port}/"
+    return None
+
+
 def local_hostnames() -> set[str]:
     """Hostnames this process is reachable through; tunnels add theirs at runtime."""
     hosts = {"localhost", "127.0.0.1", "0.0.0.0", "::1"}
@@ -111,13 +121,12 @@ class DemoServer(ThreadingHTTPServer):
 
     def runtime(self) -> dict:
         port = self.server_address[1]
-        lan = lan_ip()
         tunnel = self.tunnel.snapshot() if self.tunnel else {"state": "disabled", "publicUrl": None, "error": None}
         return {
             "service": "arupa-webstore-demo",
             "instanceId": self.instance_id,
             "localUrl": f"http://{LOOPBACK}:{port}/",
-            "lanUrl": f"http://{lan}:{port}/" if lan else None,
+            "lanUrl": lan_store_url(port),
             "tunnel": tunnel,
         }
 
@@ -431,9 +440,12 @@ def demo_is_running(url: str) -> bool:
         return False
 
 
-def open_demo(url: str, browser: str | None) -> None:
+def open_demo(url: str | None, browser: str | None) -> None:
+    if not url:
+        print("未检测到可打开的局域网商店地址。")
+        return
     if browser:
-        subprocess.Popen([browser, f"--apps-gallery-url={url}", url])
+        subprocess.Popen([browser, url])
     else:
         webbrowser.open(url)
 
@@ -445,7 +457,8 @@ def main(argv: list[str] | None = None) -> int:
         if not browser_path.is_file():
             raise SystemExit(f"逐风浏览器不存在：{browser_path}")
         args.browser = str(browser_path)
-    url = f"http://{LOOPBACK}:{args.port}/"
+    probe_url = f"http://{LOOPBACK}:{args.port}/"
+    store_url = lan_store_url(args.port)
     allowed_hosts = local_hostnames()
     tunnel = LocalTunnel(f"http://{LOOPBACK}:{args.port}", args.tunnel, allowed_hosts)
     try:
@@ -454,17 +467,17 @@ def main(argv: list[str] | None = None) -> int:
                                control_token=os.environ.get("ARUPA_STORE_CONTROL_TOKEN") or None,
                                instance_id=os.environ.get("ARUPA_STORE_INSTANCE_ID") or None)
     except OSError as error:
-        if args.open and demo_is_running(url):
-            print(f"Demo 服务已在运行，正在打开：{url}")
-            open_demo(url, args.browser)
+        if args.open and demo_is_running(probe_url):
+            print("Demo 服务已在运行。")
+            open_demo(store_url, args.browser)
             return 0
         raise SystemExit(f"无法启动 {HOST}:{args.port}：{error}") from error
     server.allowed_hosts = allowed_hosts
     server.tunnel = tunnel
 
-    print(f"逐风扩展商店 Demo：{url}", flush=True)
-    if ip := lan_ip():
-        print(f"局域网访问：  http://{ip}:{args.port}/", flush=True)
+    print("逐风扩展商店 Demo 已启动。", flush=True)
+    if store_url:
+        print(f"局域网访问：  {store_url}", flush=True)
     print(f"插件目录：{args.packages_dir}")
     if args.tunnel:
         print("正在申请随机域名…（首次运行会下载 cloudflared）", flush=True)
@@ -479,7 +492,7 @@ def main(argv: list[str] | None = None) -> int:
     if hasattr(signal, "SIGTERM"):
         signal.signal(signal.SIGTERM, handle_stop)
     if args.open:
-        threading.Timer(0.2, open_demo, args=(url, args.browser)).start()
+        threading.Timer(0.2, open_demo, args=(store_url, args.browser)).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:

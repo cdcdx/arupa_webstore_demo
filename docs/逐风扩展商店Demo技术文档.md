@@ -54,10 +54,10 @@ flowchart TD
 
 进度 getter 不属于安装按钮的必需条件。浏览器能够安装但没有进度方法时，网页继续等待原结果回调，并显示能力限制。已经发出的签名安装报错后，Demo 不会自动换到另一通道重试。
 
-| 项目 | 发布签名通道 | 本机目录通道 |
+| 项目 | 发布签名通道 | 局域网目录通道 |
 | --- | --- | --- |
 | 新装入口 | `chrome.nomadSignedExtensions.install(details, callback)` | `chrome.webstorePrivate.beginInstallWithManifest3(details, callback)`，批准后调用 `completeInstall(id, callback)` |
-| 页面来源 | 生产要求顶层 HTTPS；Test 环境额外允许 RFC1918 IPv4 HTTP | HTTP 18731，主机为 `127.0.0.1` 或 RFC1918 IPv4 |
+| 页面来源 | Production / Test 支持顶层 HTTPS 和已准入的 RFC1918 IPv4 HTTP 18731 商店 | HTTP 18731，主机为 RFC1918 私有 IPv4 |
 | 公网随机 HTTPS 域名 | 可以使用，仍须满足同源取包和受信发布签名 | 不获得目录商店权限 |
 | 包的要求 | CRX3 作者签名及受信 Ed25519 发布签名，MV3，身份和资源校验通过 | CRX3 作者签名、ID、MV3、manifest 预览、权限与 DNR 校验；MiVPN 另有准入检查 |
 | 下载 URL | 网页传入与页面同源的 `packageUrl` | 宿主构造 `{origin}/api/package?id={id}` |
@@ -66,7 +66,7 @@ flowchart TD
 | 网页卸载 | `nomadSignedExtensions.uninstall` | `management.uninstall` |
 | 网页更新 | `nomadSignedExtensions.update` | `webstorePrivate.checkUpdate/applyUpdate` |
 
-目录通道由逐风启动的 KernelHost 设置固定 Demo 环境，renderer 使用对应 gallery 参数。它在 Production、Test、Development 中可用，不能笼统写成仅 Test 支持。`localhost`、其他 127/8 地址、IPv6、任意域名及其他 HTTP 端口均不满足当前目录商店规则。签名通道的 Test HTTP 规则允许 RFC1918 IPv4 的其他端口，但不包含 HTTP loopback。[内核来源规则][kernel-origin]、[宿主来源规则][signed-context]、[启动环境][host-env]。
+目录通道由逐风启动的 KernelHost 设置 `ARUPA_LAN_WEBSTORE_ENABLED=1`，并向渲染进程传递对应开关。Production、Test、Development 的普通目录通道均使用 RFC1918 私有 IPv4 的 HTTP 18731。Production 和 Test 的签名 HTTP 通道使用相同来源规则。[内核来源规则][kernel-origin]、[宿主来源规则][signed-context]、[启动环境][host-env]。
 
 ### 3.2 可信上下文与能力登记
 
@@ -240,7 +240,7 @@ sequenceDiagram
 
 安装来源记录为 `special-signed`，保存 SignedProduct、发布密钥标识、清单摘要和 SignedInstallOrigin，UpdateSource 为 null。MiVPN 私有能力另外校验固定身份、受信签名和平台引擎；普通插件使用相同 product 名称不会获得该能力。[签名安装器][signed-installer]、[安装记录生成][installer-receipt]。
 
-## 6 本机目录安装链路
+## 6 局域网目录安装链路
 
 `beginInstallWithManifest3({id, manifest, localizedName, operationId?})` 内部包含取包、CRX 验证、页面 manifest 与包内 manifest 比较、DNR、兼容性预检和权限确认。manifest 的版本、MV、最低 Chrome 版本、权限、可选权限、host 权限、内容脚本匹配和 externally_connectable 匹配参与比较。
 
@@ -309,7 +309,7 @@ Demo 在调用安装后启动轮询，每次回包后等待 300 毫秒再查询�
 
 签名状态、升级和卸载按扩展 ID 查询，并由宿主验签已装包。通过验签的手动导入包可使用签名通道升级和卸载。升级验证发布者密钥一致、版本递增，并保留首次安装来源。更新和卸载需要当前网页的真实点击和浏览器确认。进度查询按操作发起文档、来源和 Profile 隔离。
 
-目录的历史 `127.0.0.1` 来源保留原管理范围。局域网目录可以管理本来源安装的扩展。它还能通过 `management.getAll` 读取手动导入的 AI 搜片的 ID、版本和启停状态，该记录标记为 `installType: "sideload"` 和 `mayDisable: false`。网页展示版本及来源，升级和卸载可在浏览器扩展管理页发起。普通目录的 CatalogOrigin 由收据的 InstallSource 推导。
+局域网目录可以管理本来源安装的扩展。它还能通过 `management.getAll` 读取手动导入的 AI 搜片的 ID、版本和启停状态，该记录标记为 `installType: "sideload"` 和 `mayDisable: false`。网页展示版本及来源，升级和卸载可在浏览器扩展管理页发起。普通目录的 CatalogOrigin 由收据的 InstallSource 推导。
 
 签名安装成功后，网页核对回执，调用 getStatus，再刷新目录。若浏览器已有成功回执但状态查询失败，页面显示安装已完成但状态待确认，避免把已完成安装误报为普通安装失败。目录读取失败时保留旧列表，但关闭安装等操作入口。网页的目录请求超时为 10 秒，状态读取超时为 15 秒；安装和卸载结果等待原生回调。[状态与互斥][demo-refresh]。
 
@@ -317,7 +317,7 @@ Demo 在调用安装后启动轮询，每次回包后等待 300 毫秒再查询�
 
 ## 9 目录通道的升级
 
-[AvaloniaCatalogStoreUpdater][catalog-updater] 为每个商店 origin 创建独立队列，候选包保存在对应的 updates 目录。`127.0.0.1:18731` 使用历史 local-store 标识，其他目录来源按 canonical origin 区分。
+[AvaloniaCatalogStoreUpdater][catalog-updater] 为每个商店 origin 创建独立队列，候选包保存在对应的 updates 目录。局域网目录来源按规范化的 origin 区分。
 
 1. 前端发现目录版本高于已安装版本时，显示准备升级。
 2. `checkUpdate(id, {operationId?}, callback)` 拉取同源 `/api/catalog`，比较 ID、版本、大小、SHA-256。候选包未命中暂存时下载，命中时直接校验；进度的 operation 为 update_check。
@@ -344,14 +344,14 @@ Demo 在调用安装后启动轮询，每次回包后等待 300 毫秒再查询�
 ```bash
 cd /Users/flex/workplace/arupa_webstore_demo
 ./start.sh                         # 后台启动并打开商店
-./start.sh status                  # 查看本机 局域网 公网地址
+./start.sh status                  # 查看局域网和公网地址
 ./start.sh restart --no-open       # 按保存配置重启
 ./start.sh stop                    # 停止受管服务及隧道
 ```
 
-默认绑定 `0.0.0.0:18731` 并启动 Cloudflare 快速隧道。只有 cloudflared 报告连接注册成功，才将域名加入允许 Host 并公布 publicUrl；退出后移除失效地址。重复 start 复用域名，真正 restart 会申请新域名。隧道失败时本机及可用的局域网地址仍可使用。[启停控制器][demo-lifecycle]、[隧道实现][demo-tunnel]。
+默认绑定 `0.0.0.0:18731` 并启动 Cloudflare 快速隧道。只有 cloudflared 报告连接注册成功，才将域名加入允许 Host 并公布 publicUrl；退出后移除失效地址。重复 start 复用域名，真正 restart 会申请新域名。隧道失败时仍可使用局域网地址。[启停控制器][demo-lifecycle]、[隧道实现][demo-tunnel]。
 
-网页每五秒读取 `/api/runtime`；显示本机、一个尽力探测的局域网 IPv4 和 ready 状态的公网链接。它不独立探测访问者所在网络是否能连通这些地址。
+网页每五秒读取 `/api/runtime`，展示可用的 RFC1918 局域网 IPv4 和 ready 状态的公网链接。它不独立探测访问者所在网络是否能连通这些地址。
 
 `--packages-dir`、`--package-delay-ms`、`--package-without-length`、`--tunnel/--no-tunnel`、`--browser` 可配置服务；`--port` 和 `--runtime-dir` 用于隔离实例。更换端口会影响目录通道授权，签名 HTTPS 通道仍按自己的来源规则执行。
 
@@ -406,7 +406,7 @@ getter 不存在时使用配套新浏览器；存在但返回 signed_extension_h
 ./start.sh stop --runtime-dir /tmp/arupa-store-progress-doc-check --port 18732
 ```
 
-18732 仅是 HTTP 测试实例，不能作为目录通道安装源。要验证原生安装，应使用独立 Profile 和符合对应通道来源规则的页面；生产签名通道使用有效证书的 HTTPS。
+18732 HTTP 实例用于验证服务响应。验证原生安装时，请使用独立 Profile，通过已准入的 18731 商店或有效证书的 HTTPS 签名页发起安装。
 
 ### 12.2 常见错误
 

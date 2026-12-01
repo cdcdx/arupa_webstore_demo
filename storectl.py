@@ -105,7 +105,6 @@ def owned(runtime: dict | None, state: dict) -> bool:
 def show_status(runtime: dict | None, state: dict, port: int, directory: Path) -> None:
     if runtime:
         print("商店运行中。" if owned(runtime, state) else "商店运行中（未由当前启停脚本管理）。")
-        print(f"本机：{runtime['localUrl']}")
         if runtime.get("lanUrl"):
             print(f"局域网：{runtime['lanUrl']}")
         tunnel = runtime.get("tunnel", {})
@@ -175,7 +174,7 @@ def start(directory: Path, config: dict, open_page: bool, state: dict) -> None:
     show_status(runtime, state, port, directory)
     if open_page:
         try:
-            server.open_demo(runtime["localUrl"], config.get("browser"))
+            server.open_demo(runtime.get("lanUrl"), config.get("browser"))
         except OSError as error:
             print(f"服务运行正常，但打开浏览器失败：{error}。请手动打开上面的地址。")
 

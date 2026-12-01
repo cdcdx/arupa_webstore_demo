@@ -17,7 +17,7 @@
 | 重启并打开页面 | `./start.sh restart` | `start.bat restart` |
 | 停止商店及其隧道 | `./start.sh stop` | `start.bat stop` |
 
-启动脚本在后台运行服务，并打开 `http://127.0.0.1:18731/`；关闭终端不会停止服务。页面显示本机、局域网和当前公网地址，隧道就绪后也可运行 `./start.sh status` 查看。重复启动会复用现有实例和公网域名；同时运行两个启动脚本也只会启动一个服务。
+启动脚本在后台运行服务，有 RFC1918 私有 IPv4 时会打开该地址的 `18731` 端口。关闭终端不会停止服务。页面显示可用的局域网和公网地址，隧道就绪后也可运行 `./start.sh status` 查看。重复启动会复用现有实例和公网域名；同时运行两个启动脚本也只会启动一个服务。
 
 重启默认沿用上次的包目录、隧道开关、限速与浏览器设置；额外参数覆盖对应设置。运行中的配置如有变化，会提示使用 `./start.sh restart`，不会悄悄忽略新参数。停止可以重复执行；脚本校验服务实例和本机控制凭据，不会根据过期 PID 文件或端口号终止其他进程。
 
@@ -47,14 +47,14 @@ python3 server.py
 - 只有隧道连接注册成功后才公布公网地址；隧道进程退出后会清除失效地址，并在页面与 status 中报告失败。重启可重新申请。
 - 拿到域名的人都能读到插件目录并下载 CRX，但安装、卸载、升级仍需逐风浏览器，请勿在公网分享含敏感包的目录。
 
-只需要本机、局域网访问时，加上 `--no-tunnel`：
+只需要局域网访问时，加上 `--no-tunnel`：
 
 ```bash
 ./start.sh --no-tunnel
 python3 server.py --no-tunnel
 ```
 
-start/restart 支持 `--packages-dir`、`--package-delay-ms`、`--package-without-length`、`--tunnel`、`--no-tunnel`、`--browser`、`--no-open`。`--port` 和 `--runtime-dir` 可用于隔离测试实例；本机 `webstorePrivate` 安装仍应使用默认端口 18731。当前没有 `--no-package-without-length` 反向参数。
+start/restart 支持 `--packages-dir`、`--package-delay-ms`、`--package-without-length`、`--tunnel`、`--no-tunnel`、`--browser`、`--no-open`。`--port` 和 `--runtime-dir` 可用于隔离测试实例；局域网 `webstorePrivate` 安装使用 RFC1918 私有 IPv4 与默认端口 18731。当前没有 `--no-package-without-length` 反向参数。
 
 默认浏览器可以查看目录，但安装、卸载和升级按钮需要包含本 Demo 改动的逐风浏览器。要让一键脚本直接启动逐风浏览器，可先设置其可执行文件路径：
 
@@ -62,20 +62,22 @@ start/restart 支持 `--packages-dir`、`--package-delay-ms`、`--package-withou
 ./start.sh --browser "/path/to/arupa-browser"
 ```
 
-`--browser` 当前需要可执行文件路径；macOS 应填写 `.app/Contents/MacOS/NomadBrowser`，不能直接填写 `.app` 目录。首次启动可用 `ARUPA_BROWSER` 环境变量提供默认值；之后保存已选设置。启动器会自动传入 `--apps-gallery-url=http://127.0.0.1:18731/` 并打开 Demo 页面。也可以前台执行：
+`--browser` 当前需要可执行文件路径；macOS 应填写 `.app/Contents/MacOS/NomadBrowser`，不能直接填写 `.app` 目录。首次启动可用 `ARUPA_BROWSER` 环境变量提供默认值；之后保存已选设置。启动器会打开检测到的 RFC1918 局域网商店。也可以前台执行：
 
 ```bash
 python3 server.py --open
 python3 server.py --open --browser /path/to/arupa-browser
 ```
 
-验证安装页的进度时，可以用 `python3 server.py --package-delay-ms 450` 启动限速 Demo。追加 `--package-without-length` 可观察总大小未知时的显示。`--packages-dir` 可指向只含测试包的独立目录。使用逐风 Test 构建打开 `http://127.0.0.1:18731/`。
+验证安装页的进度时，可以用 `python3 server.py --package-delay-ms 450` 启动限速 Demo。追加 `--package-without-length` 可观察总大小未知时的显示。`--packages-dir` 可指向只含测试包的独立目录。使用逐风 Test 构建打开启动脚本报告的局域网地址。
 
 ## 试用目录与升级
 
-### 公网 HTTPS 安装
+### 发布签名插件安装
 
 随机公网域名不在 `webstorePrivate` 的授权范围内。新版逐风提供 `chrome.nomadSignedExtensions`，Demo 对带有 `META-INF/nomad-package.json` / `.sig`（兼容 MiVPN 的旧命名）元数据的包，自动使用这一通道。普通 Chrome、旧版逐风以及只有 CRX3 作者签名的包均不能通过这个公网通道安装，页面会显示原因。
+
+新版生产包和测试包均可在已准入的 RFC1918 私有 IPv4 HTTP `18731` 商店使用签名通道。其他 HTTP 端口可访问页面和下载文件，浏览器商店接口仅在 `18731` 可用。
 
 安装由点击直接触发 `install({ extensionId, packageUrl, expectedSha256 }, callback)`。包 URL 与页面同源，附带平台与 SHA-256，成功回执核对 ID、product 和版本，再通过 `getStatus` 确认已安装状态。状态查询的 product、version 为可选信息；刷新时不要求已安装产品标识与商店当前包一致，缺少版本时显示“已安装（版本未知）”。卸载使用同一命名空间的 `uninstall`，浏览器保留原生确认。包内元数据只是路由提示，发布签名和资源摘要仍必须由浏览器验证；商店不会给普通 CRX 伪造发布签名。
 
@@ -87,7 +89,7 @@ python3 server.py --open --browser /path/to/arupa-browser
 
 任务绑定 Profile、来源和发起文档；其他来源、标签页、刷新后的文档查询不到旧任务，隐身页面不可用。不存在、过期或不属于当前文档的任务返回 `{}`；终态最长保留两分钟，缓存最多 128 条，必要时提前清除较早终态。不要复用 operationId。查询不需要额外用户点击，但安装和卸载仍需真实用户点击及原生确认。
 
-本 Demo 的签名通道使用 `nomadSignedExtensions.getOperationProgress()`，本机普通目录通道使用 `webstorePrivate.getOperationProgress()`，两者按实际安装通道独立查询。旧版没有签名进度方法时继续等待最终回调，不传 operationId；查询失败也不会终止安装。浏览器顶部/标签加载条仍来自页面导航事件，与扩展安装进度无关。
+本 Demo 的签名通道使用 `nomadSignedExtensions.getOperationProgress()`，局域网普通目录通道使用 `webstorePrivate.getOperationProgress()`，两者按实际安装通道独立查询。旧版没有签名进度方法时继续等待最终回调，不传 operationId；查询失败也不会终止安装。浏览器顶部/标签加载条仍来自页面导航事件，与扩展安装进度无关。
 
 安装页显示“下载 → 校验 → 安装”三步阶段条：取包对应下载，验包与兼容性检查对应校验，权限确认、安装与提交对应安装；等待权限时明确提示确认后才会安装。轮询可能跳过短暂阶段。成功、失败和取消均保留原回调结果；只有最终回调成功并完成回执核对后，阶段条才显示完成。旧版浏览器不模拟阶段或百分比。目录通道准备升级包时只完成前两步，点击“升级”后才进入安装。
 
@@ -103,11 +105,11 @@ python3 server.py --open --browser /path/to/arupa-browser
 
 **兼容的每个 CRX 文件独立一行**，保留同 ID 多版本及同版本多文件。每行展示文件名、ID、版本和精确下载链接；签名安装/升级使用 id + file + sha256。同 ID 共用安装状态，浏览器只保留一个已安装版本。目录 HTTP 接口仍不按 platform 过滤，以兼容现有宿主；本轮仅改网页筛选，最终安装仍由浏览器校验。
 
-为兼容现有浏览器，默认 `/api/catalog` 仍每个 ID 返回一个最高版本，`/api/package?id=...` 仍取默认包；版本等价时按文件名排序选第一个。`all=1` 返回的 `isLatest` 标记该默认包，不因网页筛选改变。普通目录通道无法传文件选择器，因此非默认文件仅提供下载；签名通道可按文件选择，同版/旧版不会提供降级升级按钮。
+默认 `/api/catalog` 和 `/api/package?id=...` 保留每个 ID 的全局默认包，`all=1` 的 `isLatest` 标记该文件。新版桌面浏览器返回 `webstorePrivate.getCatalogCapabilities()` 的 `packageSelection: true` 时，首次安装可通过 `catalogPackage: {file, sha256}` 选任一兼容文件。桌面升级从支持桌面的文件中选最高版本，版本相同按文件名排序，并只接受增版。旧浏览器沿用全局默认包。
 
 “下载 CRX”走 `download=1` 附件响应：application/octet-stream，加 Content-Disposition 和 UTF-8 文件名。点击后页面提示查看浏览器下载列表，实际保存位置、进度和取消由浏览器管理；该提示不表示下载完成，也不进入安装进度条。安装和升级 URL 不带此参数，保留原 CRX 响应。两种响应都保持精确选包、摘要和 Range 支持。若逐风没有出现下载任务，还需核对其原生下载处理；HTTP 200 只能证明服务端响应成功。
 
-### 本机目录通道
+### 局域网目录通道
 
 1. 将需要测试的 **CRX3** 文件放入 `packages/`。项目附带自签名示例 `nomad-demo-1.0.crx`。
 2. 启动 Demo，在逐风浏览器中点击“安装”。
@@ -138,11 +140,11 @@ samples/        不直接展示的升级示例
 
 服务不接受上传，没有安装、升级或卸载的 HTTP 写接口。唯一生命周期写接口 `POST /_control/stop` 要求回环 Host、本机控制凭据，且拒绝网页 Origin / Sec-Fetch-Site；当前没有额外检查 TCP 客户端地址。Host 端口校验和 `Sec-Fetch-Site` 检查继续约束只读请求。
 
-页面安装、卸载和升级互斥执行。目录请求或浏览器状态读取有超时；目录失败时保留旧列表供查看，但关闭操作入口，刷新成功后恢复。安装/卸载原生结果回调没有被网页超时替代，成功后仍重新读取状态。公网签名通道与本机目录通道保持各自的能力边界。
+页面安装、卸载和升级互斥执行。目录请求或浏览器状态读取有超时；目录失败时保留旧列表供查看，但关闭操作入口，刷新成功后恢复。安装/卸载原生结果回调没有被网页超时替代，成功后仍重新读取状态。公网签名通道与局域网目录通道保持各自的能力边界。
 
 目录对大小受限的默认启用 DNR 规则做只读扫描，只提供响应头匹配相关的排查线索。扫描结果不能代替浏览器内核校验；只有浏览器明确返回 `dnr_kernel_capability_unavailable` 时，页面才提示能力缺失。
 
-完整的 HTTP 与浏览器接口说明见启动后的 [接口文档](http://127.0.0.1:18731/docs)，包括参数与返回字段、两条安装通道、UUID 进度查询、错误处理和可复制的前端示例。文档提供章节导航，并适配手机宽度。
+完整的 HTTP 与浏览器接口说明见商店页面的接口文档（`/docs`），包括参数与返回字段、两条安装通道、UUID 进度查询、错误处理和可复制的前端示例。文档提供章节导航，并适配手机宽度。
 
 ## 桌面 / Android 商店方案
 

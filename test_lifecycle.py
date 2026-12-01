@@ -38,6 +38,15 @@ def free_port():
 
 
 class StoreLifecycleTests(unittest.TestCase):
+    def test_browser_opens_private_lan_address_without_a_gallery_override(self):
+        for ip in (None, "169.254.1.1", "8.8.8.8"):
+            with mock.patch.object(server, "lan_ip", return_value=ip):
+                self.assertIsNone(server.lan_store_url(18731))
+        with mock.patch.object(server, "lan_ip", return_value="192.168.110.166"), \
+             mock.patch.object(server.subprocess, "Popen") as launch:
+            server.open_demo(server.lan_store_url(18731), "/path/to/NomadBrowser")
+            launch.assert_called_once_with(["/path/to/NomadBrowser", "http://192.168.110.166:18731/"])
+
     def test_posix_entrypoints_from_another_working_directory(self):
         if os.name == "nt":
             self.skipTest("POSIX shell entrypoints")

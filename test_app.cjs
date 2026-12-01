@@ -75,7 +75,7 @@ function signedBrowser(options = {}) {
   assert.equal(unsupported.buttons(0).length, 0);
   assert.equal(unsupported.buttons(1).length, 0);
   assert.match(unsupported.actions(0).textContent, /新版逐风/);
-  assert.match(unsupported.actions(1).textContent, /没有普通插件安装接口.*本机或局域网 HTTP 18731/);
+  assert.match(unsupported.actions(1).textContent, /没有普通插件安装接口/);
   assert.equal(unsupported.nodes['#packages'].children[0].children[3].textContent, '无法读取');
   assert.equal(unsupported.nodes['#install-progress'].hidden, false, 'the progress panel is visible before installing');
   assert.match(unsupported.nodes['#progress-note'].textContent, /逐风浏览器/);
@@ -384,7 +384,7 @@ function signedBrowser(options = {}) {
   const legacyFiles = await page(fileLegacy, [catalogNew, catalogOld]);
   assert.equal(legacyFiles.buttons(0)[0].textContent, '安装');
   assert.equal(legacyFiles.buttons(1).length, 0);
-  assert.match(legacyFiles.actions(1).textContent, /仅支持安装或升级到默认包/);
+  assert.match(legacyFiles.actions(1).textContent, /历史文件，仅供下载/);
   assert.equal(new URL(legacyFiles.actions(1).children.find(node => node.tag === 'a').href).searchParams.get('file'), catalogOld.file);
   await legacyFiles.context.install(catalogOld);
   await legacyFiles.context.checkUpdate(catalogOld);
@@ -601,6 +601,24 @@ function signedBrowser(options = {}) {
   assert.equal(allHidden.actions(0), undefined, 'filtered empty state has no install/download actions');
   const sameIdDesktop = { ...signed, file: 'same-id-desktop.crx', platforms: ['desktop'], isLatest: false };
   const sameIdIos = { ...signed, file: 'same-id-ios.crx', version: '2.0', platforms: ['ios'], isLatest: true };
+  const exactCalls = [];
+  let exactInventory = [];
+  const exactBrowser = { ...fileLegacy, management: { getAll: cb => cb(exactInventory) }, webstorePrivate: {
+    ...fileLegacy.webstorePrivate,
+    getCatalogCapabilities: cb => cb({ packageSelection: true }),
+    beginInstallWithManifest3(details, cb) { exactCalls.push(details); cb(''); },
+    completeInstall(id, cb) { exactInventory = [{ id, type: 'extension', version: '0.9', enabled: true }]; cb(); },
+  } };
+  const sameIdOld = { ...sameIdDesktop, version: '0.9', file: 'same-id-desktop-old.crx', sha256: '2'.repeat(64) };
+  const exactPage = await page(exactBrowser, [sameIdIos, sameIdDesktop, sameIdOld]);
+  assert.equal(exactPage.buttons(1)[0].textContent, '安装');
+  await exactPage.context.install(sameIdOld);
+  assert.equal(exactCalls[0].catalogPackage.file, sameIdOld.file);
+  assert.equal(exactCalls[0].catalogPackage.sha256, sameIdOld.sha256);
+  assert.equal(exactPage.buttons(0)[0].textContent, '准备升级');
+  assert.equal(exactPage.buttons(1).length, 0);
+  await exactPage.context.install(sameIdOld);
+  assert.equal(exactCalls.length, 1);
   const platformVariantBrowser = signedBrowser();
   const platformVariants = await page(platformVariantBrowser.chrome, [sameIdIos, sameIdDesktop], 'Macintosh');
   assert.equal(platformVariants.nodes['#packages'].children.length, 1);
@@ -755,10 +773,10 @@ function signedBrowser(options = {}) {
   assert.equal(context.formatBytes(850944), '831 KB');
   assert.equal(context.formatBytes(undefined), '—');
 
-  // Runtime links follow the current tunnel, removing stale URLs on failure.
+  // Runtime links show the LAN and active tunnel.
   const links = element();
   context.document.querySelector = id => id === '#service-status' ? links : local.nodes[id];
-  let runtime = { localUrl: 'http://127.0.0.1:18731/', lanUrl: 'http://192.168.1.10:18731/',
+  let runtime = { lanUrl: 'http://192.168.1.10:18731/',
     tunnel: { state: 'starting', publicUrl: 'https://stale.example/' } };
   context.fetch = async () => ({ ok: true, json: async () => runtime });
   const linkTimers = new Map(); let nextTimer = 0;
@@ -766,16 +784,16 @@ function signedBrowser(options = {}) {
   context.clearTimeout = id => linkTimers.delete(id);
   const addresses = () => links.children.filter(item => item.tag === 'a').map(item => item.href);
   await context.loadRuntime();
-  assert.deepEqual(addresses(), [runtime.localUrl, runtime.lanUrl]);
+  assert.deepEqual(addresses(), [runtime.lanUrl]);
   assert.ok(links.children.includes('公网隧道正在连接…'));
   runtime.tunnel = { state: 'ready', publicUrl: 'https://active.example/' };
   await context.loadRuntime();
-  assert.deepEqual(addresses(), [runtime.localUrl, runtime.lanUrl, runtime.tunnel.publicUrl]);
+  assert.deepEqual(addresses(), [runtime.lanUrl, runtime.tunnel.publicUrl]);
   runtime.tunnel = { state: 'failed', publicUrl: 'https://active.example/' };
   await context.loadRuntime();
-  assert.deepEqual(addresses(), [runtime.localUrl, runtime.lanUrl]);
+  assert.deepEqual(addresses(), [runtime.lanUrl]);
   runtime.lanUrl = 'javascript:alert(1)';
   await context.loadRuntime();
-  assert.deepEqual(addresses(), [runtime.localUrl]);
+  assert.deepEqual(addresses(), []);
   console.log('PASS: signed installation and optional upgrade bridge contract, catalog updates, scoped byte progress, fallback, cancellation and receipts');
 })().catch(error => { console.error(error); process.exitCode = 1; });

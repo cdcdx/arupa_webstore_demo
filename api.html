@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="逐风扩展商店 Demo 的 HTTP、签名安装、本机目录安装、进度查询、升级与卸载接口，以及前端接入示例。">
+<meta name="description" content="逐风扩展商店 Demo 的 HTTP、签名安装、局域网目录安装、进度查询、升级与卸载接口，以及前端接入示例。">
 <title>接口文档 · 逐风扩展商店 Demo</title>
 <link rel="stylesheet" href="/style.css">
 </head>
@@ -12,7 +12,7 @@
 <aside class="docs-sidebar"><a class="docs-back" href="/">← 返回商店</a><nav class="docs-nav" aria-label="接口文档目录"><strong>接口目录</strong><a href="#overview">选择通道</a>
 <a href="#http-api">网站 HTTP</a>
 <a href="#signed-api">签名安装 API</a>
-<a href="#catalog-api">本机目录 API</a>
+<a href="#catalog-api">局域网目录 API</a>
 <a href="#progress">进度与生命周期</a>
 <a href="#examples">完整接入示例</a>
 <a href="#errors">结果与错误</a>
@@ -28,13 +28,13 @@
 <section id="overview" aria-labelledby="overview-heading"><h2 id="overview-heading">选择安装通道</h2>
 
 <p>先读取目录，再按包的 <code>signedProduct</code> 和目标浏览器实际提供的方法选择通道。签名安装回调只返回最终结果，下载和阶段通过独立的 <code>getOperationProgress</code> 查询。</p>
-<div class="table-wrap"><table><thead><tr><th scope="col">项目</th><th scope="col">发布签名安装</th><th scope="col">本机目录安装</th></tr></thead><tbody>
+<div class="table-wrap"><table><thead><tr><th scope="col">项目</th><th scope="col">发布签名安装</th><th scope="col">局域网目录安装</th></tr></thead><tbody>
 <tr><td>新装入口</td><td><code>nomadSignedExtensions.install</code></td><td><code>webstorePrivate.beginInstallWithManifest3</code> → <code>completeInstall</code></td></tr>
-<tr><td>允许的页面</td><td>生产：顶层 HTTPS；Test：额外允许 RFC1918 IPv4 HTTP，任意端口</td><td>配套逐风启动器：HTTP 18731，127.0.0.1 或 RFC1918 IPv4；Production / Test / Development 均适用</td></tr>
+<tr><td>允许的页面</td><td>Production / Test：顶层 HTTPS，或已准入的 RFC1918 IPv4 HTTP 18731 局域网商店</td><td>RFC1918 IPv4 HTTP 18731，Production / Test / Development 均适用</td></tr>
 <tr><td>包与信任</td><td>CRX3 加受信 Ed25519 发布签名、MV3、资源和身份验证</td><td>CRX3 作者签名、MV3、ID、manifest 预览、权限与 DNR；MiVPN 另做准入检查</td></tr>
 <tr><td>状态 / 卸载</td><td><code>getStatus</code> / <code>uninstall</code></td><td><code>management.getAll</code> / <code>management.uninstall</code></td></tr>
 <tr><td>进度 / 更新</td><td>同命名空间 getter，支持 update</td><td>目录 getter；checkUpdate / applyUpdate 可单独检测</td></tr>
-</tbody></table></div><p class="doc-callout">随机公网域名只提供网络访问，不授予 webstorePrivate 权限。目录通道不接受 localhost、IPv6、其他 127/8 地址或其他端口。签名 Test HTTP 也不接受 loopback；普通 Chrome 没有逐风的安装能力。安装、卸载及应用更新需要真实用户点击，iframe、Worker、无痕或失效文档不可用。</p>
+</tbody></table></div><p class="doc-callout">随机公网域名只提供网络访问，不授予 webstorePrivate 权限。目录通道仅允许 RFC1918 私有 IPv4 的 HTTP 18731，回环地址不提供商店接口。签名 HTTP 通道的地址限 RFC1918 私有 IPv4；普通 Chrome 没有逐风的安装能力。安装、卸载及应用更新需要真实用户点击，iframe、Worker、无痕或失效文档不可用。</p>
 </section>
 
 <section id="http-api" aria-labelledby="http-api-heading"><h2 id="http-api-heading">网站 HTTP 接口</h2>
@@ -54,9 +54,9 @@
 <tr><td>platforms</td><td>string[]</td><td>网页筛选依据，可含 desktop / android / ios；只显示包含当前 UA 平台的包。不参与服务端默认包选择，也不替代原生安装校验</td></tr>
 <tr><td>requirements</td><td>object</td><td>可含 responseStageRules；缺失不证明无相关规则，存在也不等于兼容性判定</td></tr>
 <tr><td>errors[]</td><td><code>{file: string, error: string}[]</code></td><td>无效 CRX 的文件名和原因；其他有效包继续返回</td></tr>
-</tbody></table></div><p>HTTP 接口仍对所有有效 platform 提示返回相同目录；网页另按 UA 筛选 platforms。iPhone/iPad/iPod 和 Macintosh UA 且 maxTouchPoints &gt; 1 的 iPadOS 桌面模式归 iOS，Android UA 归 Android，其余归桌面。只显示 platforms 数组包含当前平台的包；缺失、空数组或无效类型不展示，不查询隐藏项的安装状态。状态栏展示识别平台、可见数量及隐藏数量，无匹配时显示当前平台空状态。</p><p>MiVPN 通过引擎和产品元数据推导平台，mivpn-ios 标记 iOS；通用扩展默认为 desktop/android/ios，三端均可展示。网页过滤只决定列表可见性，原生仍校验签名、权限与兼容性。服务只扫描 packages 第一层 *.crx，复用元数据缓存。</p><p>商店使用 all=1，让兼容的每个 CRX 文件独立一行，状态和卸载仍按扩展 ID 共享。签名通道与每行“下载 CRX”使用 id + file + sha256：file 必须来自目录，不能把它直接拼进 URL 路径。指定文件不存在或不属于该 ID 返回 404，摘要变化返回 409，绝不回退其他文件。省略 file 时仍按默认最高版本选包，sha256 只锁定该默认包，isLatest 不随网页筛选变化。普通目录通道仅默认包提供安装/升级操作，其他行保留下载。不同通道安装的同 ID 不能互相接管。</p><pre><code id="example-http" data-language="shell">curl &#x27;http://127.0.0.1:18731/api/catalog?platform=desktop&amp;all=1&#x27;
+</tbody></table></div><p>HTTP 接口仍对所有有效 platform 提示返回相同目录；网页另按 UA 筛选 platforms。iPhone/iPad/iPod 和 Macintosh UA 且 maxTouchPoints &gt; 1 的 iPadOS 桌面模式归 iOS，Android UA 归 Android，其余归桌面。只显示 platforms 数组包含当前平台的包；缺失、空数组或无效类型不展示，不查询隐藏项的安装状态。状态栏展示识别平台、可见数量及隐藏数量，无匹配时显示当前平台空状态。</p><p>MiVPN 通过引擎和产品元数据推导平台，mivpn-ios 标记 iOS；通用扩展默认为 desktop/android/ios，三端均可展示。网页过滤只决定列表可见性，原生仍校验签名、权限与兼容性。服务只扫描 packages 第一层 *.crx，复用元数据缓存。</p><p>商店使用 all=1，让兼容的每个 CRX 文件独立一行，状态和卸载仍按扩展 ID 共享。签名通道与每行“下载 CRX”使用 id + file + sha256：file 必须来自目录，不能把它直接拼进 URL 路径。指定文件不存在或不属于该 ID 返回 404，摘要变化返回 409，绝不回退其他文件。省略 file 时仍按默认最高版本选包，sha256 只锁定该默认包，isLatest 不随网页筛选变化。新版桌面普通目录通道可在首次安装时选择具体兼容文件；升级候选为支持桌面的最高版本。旧版浏览器继续按全局默认包安装和升级。不同通道安装的同 ID 不能互相接管。</p><pre><code id="example-http" data-language="shell">curl &#x27;http://192.168.110.166:18731/api/catalog?platform=desktop&amp;all=1&#x27;
 # 将 ID 和摘要替换为上一条目录响应的值；不直接用 file 字段拼路径。
-curl -f &#x27;http://127.0.0.1:18731/api/package?id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&amp;platform=desktop&amp;sha256=目录返回的摘要&#x27; -o extension.crx</code></pre><h3>取包与断点续传</h3><p>包响应类型为 <code>application/x-chrome-extension</code>。服务先以不超过 64 KiB 的读取校验整个文件的摘要，再定位同一打开文件并分块发送所需字节。原子替换不会切换已打开的下载；发送前检测到变化返回 409，发送中发现原地改写或截断会中止连接。不要把部分包体当作下载完成。</p>
+curl -f &#x27;http://192.168.110.166:18731/api/package?id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&amp;platform=desktop&amp;sha256=目录返回的摘要&#x27; -o extension.crx</code></pre><h3>取包与断点续传</h3><p>包响应类型为 <code>application/x-chrome-extension</code>。服务先以不超过 64 KiB 的读取校验整个文件的摘要，再定位同一打开文件并分块发送所需字节。原子替换不会切换已打开的下载；发送前检测到变化返回 409，发送中发现原地改写或截断会中止连接。不要把部分包体当作下载完成。</p>
 <div class="table-wrap"><table><thead><tr><th scope="col">请求或响应头</th><th scope="col">当前行为</th></tr></thead><tbody>
 <tr><td><code>Range: bytes=N-M</code> / <code>bytes=N-</code> / <code>bytes=-N</code></td><td>支持单段闭区间、从偏移到结尾、末尾 N 字节。有效区间返回 206；结束偏移超过文件末尾时截到末尾。</td></tr>
 <tr><td><code>Content-Range</code> / <code>Content-Length</code></td><td>206 返回 <code>bytes 起点-终点/完整大小</code>，起止均包含；Content-Length 是本次分段长度。416 返回 <code>bytes */完整大小</code>，正文为 range_not_satisfiable。</td></tr>
@@ -90,7 +90,7 @@ Content-Length: 786432</code></pre>
     &quot;publicUrl&quot;: null,
     &quot;error&quot;: null
   }
-}</code></pre><p>lanUrl、publicUrl、error 可为 null。隧道状态为 starting、ready、disabled、failed、stopped；只在 ready 时使用 publicUrl，失败后移除旧链接。建议每五秒刷新地址；关闭隧道不影响本机服务。runtime 不含控制 token 或包目录。</p>
+}</code></pre><p>localUrl 用于服务探活，商店页面展示 lanUrl 和就绪的 publicUrl。lanUrl、publicUrl、error 可为 null。隧道状态为 starting、ready、disabled、failed、stopped；只在 ready 时使用 publicUrl，失败后移除旧链接。建议每五秒刷新地址；关闭隧道不影响本机服务。runtime 不含控制 token 或包目录。</p>
 </section>
 
 <section id="signed-api" aria-labelledby="signed-api-heading"><h2 id="signed-api-heading">发布签名浏览器 API</h2>
@@ -134,9 +134,10 @@ api.update({ extensionId: item.id, packageUrl: url.href,
 });</code></pre>
 </section>
 
-<section id="catalog-api" aria-labelledby="catalog-api-heading"><h2 id="catalog-api-heading">本机目录浏览器 API</h2>
+<section id="catalog-api" aria-labelledby="catalog-api-heading"><h2 id="catalog-api-heading">局域网目录浏览器 API</h2>
 <p>命名空间为 <code>chrome.webstorePrivate</code> 与受商店授权的 <code>chrome.management</code>。调用来源须满足目录商店规则；以下只描述本 Demo，Edge 官方商店内部完成提交的兼容分支不适用于此流程。</p><div class="table-wrap"><table><thead><tr><th scope="col">方法</th><th scope="col">参数</th><th scope="col">结果与调用边界</th></tr></thead><tbody>
-<tr><td><code>beginInstallWithManifest3(details, callback)</code></td><td><code>{id, manifest, localizedName?, operationId?}</code>；manifest 是 JSON 字符串</td><td>成功返回空字符串；取包、校验和用户批准已完成，仍须 completeInstall；非空字符串是业务结果码</td></tr>
+<tr><td><code>getCatalogCapabilities(callback)</code></td><td>无</td><td>返回 <code>{packageSelection: true}</code> 时，首次安装可以选择具体 CRX 文件</td></tr>
+<tr><td><code>beginInstallWithManifest3(details, callback)</code></td><td><code>{id, manifest, localizedName?, operationId?, catalogPackage?: {file, sha256}}</code>；manifest 是 JSON 字符串</td><td>成功返回空字符串；取包、校验和用户批准已完成，仍须 completeInstall；非空字符串是业务结果码</td></tr>
 <tr><td><code>completeInstall(id, callback)</code></td><td>与前一步相同 ID</td><td>无值且无 lastError 表示提交成功；同 Profile / Origin / Document 的一次性批准，约三分钟有效；无需第二次点击</td></tr>
 <tr><td><code>getOperationProgress(operationId, callback)</code></td><td>36 字符非零 UUID</td><td><code>{progress?}</code>；新装使用 install，检查更新使用 update_check</td></tr>
 <tr><td><code>getExtensionStatus(id, manifest?, callback)</code></td><td>ID；可选 manifest JSON 字符串</td><td>常见返回 enabled / disabled / installable / deprecated_manifest_version；Demo 状态展示主要使用 getAll</td></tr>
@@ -144,7 +145,7 @@ api.update({ extensionId: item.id, packageUrl: url.href,
 <tr><td><code>management.uninstall(id, options, callback)</code></td><td><code>{showConfirmDialog: true}</code>；用户点击</td><td>无值且无 lastError 表示移除；传 false 也不能绕过原生确认</td></tr>
 <tr><td><code>checkUpdate(id, options?, callback)</code></td><td><code>{operationId?}</code>；可保持旧形式 id, callback</td><td><code>{state, version, errorCode}</code>；只准备候选包，不等于已应用</td></tr>
 <tr><td><code>applyUpdate(id, callback)</code></td><td>用户的另一次点击</td><td>boolean；true 才表示已应用。false 可能是取消、延期、候选包变化，不能统一显示成功</td></tr>
-</tbody></table></div><p>manifest 必须与实际包的版本、MV、权限、可选权限、host 权限、内容脚本匹配等关键声明一致；仅替换 localizedName 不改变包身份或授权。beginInstall 的完整 manifest 参数预算为 1,048,576 个字符。宿主固定从当前商店 origin 的 <code>/api/package?id=...</code> 取包，目录更新从 <code>/api/catalog</code> 取候选；网页不能通过 details 指定另一个下载地址。</p><p>历史 127.0.0.1 目录来源保留原管理范围；新增局域网目录来源只枚举、管理和更新自身安装来源。不能根据页面按钮的旧状态推断已安装，目录或状态读取失败后应关闭相关操作，刷新成功再恢复。</p><h3>更新检查状态</h3><div class="table-wrap"><table><thead><tr><th scope="col">state</th><th scope="col">前端处理</th></tr></thead><tbody>
+</tbody></table></div><p>manifest 必须与实际包的版本、MV、权限、可选权限、host 权限、内容脚本匹配等关键声明一致；仅替换 localizedName 不改变包身份或授权。beginInstall 的完整 manifest 参数预算为 1,048,576 个字符。宿主固定从当前商店 origin 的 <code>/api/package?id=...</code> 取包。支持精确选包时，首次安装可以按目录文件名和 SHA-256 锁定包，宿主复核实际下载摘要。新版桌面升级从逐文件目录选择兼容的更高版本，网页不能通过 details 指定另一个下载地址。</p><p>历史 127.0.0.1 目录来源保留原管理范围；新增局域网目录来源只枚举、管理和更新自身安装来源。不能根据页面按钮的旧状态推断已安装，目录或状态读取失败后应关闭相关操作，刷新成功再恢复。</p><h3>更新检查状态</h3><div class="table-wrap"><table><thead><tr><th scope="col">state</th><th scope="col">前端处理</th></tr></thead><tbody>
 <tr><td>ready / permission_required</td><td>候选包已准备；核对版本，保存候选 SHA，显示升级按钮；新增权限由 applyUpdate 时再次确认</td></tr>
 <tr><td>up_to_date</td><td>没有更新；不显示为准备失败</td></tr>
 <tr><td>throttled / checking / downloading</td><td>检查被节流或仍在处理；保留提示，不当作安装成功</td></tr>
@@ -470,7 +471,7 @@ async function bindSignedInstall() {
 ./start.sh restart --no-open --package-delay-ms 450
 # 模拟服务没有 Content-Length：
 ./start.sh restart --no-open --package-without-length
-./start.sh status</code></pre><p>限速在约八个包体位置等待，保持流式读取；已知与未知总大小都应测。当前没有 --no-package-without-length 反向参数，正式测试配置应与日常实例隔离。非 18731 端口只适合 HTTP 或符合签名通道来源规则的测试，不获得本机目录授权。</p><p>HTTP 服务不接受上传，没有安装、升级或卸载写接口。唯一生命周期写路由 <code>POST /_control/stop</code> 供控制器使用，要求回环 Host、本机私有 token 且不带网页 Origin / Sec-Fetch-Site；当前不额外检查 TCP peer。前端不调用此路由，也不保存或分享该凭据。</p>
+./start.sh status</code></pre><p>限速在约八个包体位置等待，保持流式读取；已知与未知总大小都应测。当前没有 --no-package-without-length 反向参数，正式测试配置应与日常实例隔离。其他 HTTP 端口可用于测试服务响应；通过 HTTPS 隧道访问时仍按签名通道的 HTTPS 规则校验。</p><p>HTTP 服务不接受上传，没有安装、升级或卸载写接口。唯一生命周期写路由 <code>POST /_control/stop</code> 供控制器使用，要求回环 Host、本机私有 token 且不带网页 Origin / Sec-Fetch-Site；当前不额外检查 TCP peer。前端不调用此路由，也不保存或分享该凭据。</p>
 </section>
 
 <section id="verification" aria-labelledby="verification-heading"><h2 id="verification-heading">接入验收清单</h2>

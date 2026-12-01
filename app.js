@@ -10,6 +10,8 @@ let currentStep = -1;
 let currentOperation = 'install';
 let busy = false;
 let catalogReady = false;
+let catalogPackageSelection = false;
+const desktopDefaults = new Map();
 let packages = [];
 let catalogFileCount = 0;
 let installed = new Map();
@@ -78,7 +80,7 @@ function showProgressAvailability() {
   const api = signedApiReady() ? window.chrome.nomadSignedExtensions : apiReady() ? window.chrome.webstorePrivate : null;
   progressNote.textContent = !api ? '请使用逐风浏览器打开本页，再点击插件右侧的“安装”。' :
     typeof api.getOperationProgress !== 'function' ? '当前浏览器的安装接口仅返回最终结果，无法回传实时进度；请使用包含进度接口的逐风版本。' :
-    !canCreateOperationId() ? '当前页面无法创建进度查询，请使用本机地址或公网 HTTPS 地址打开。' :
+    !canCreateOperationId() ? '当前页面无法创建进度查询，请使用局域网商店或公网 HTTPS 地址打开。' :
     '选择插件并点击“安装”，这里将显示下载、校验、权限确认与安装进度。';
 }
 function installMode(item) {
@@ -99,7 +101,13 @@ function operationError(item) {
     ? '该 ID 已通过其他通道安装，请使用对应通道的包或在浏览器扩展管理页处理' : null);
 }
 function catalogFileAllowed(item) {
-  return installMode(item) !== 'catalog' || item.isLatest !== false;
+  if (installMode(item) !== 'catalog') return true;
+  if (catalogPackageSelection && desktopDefaults.has(item.id)) return desktopDefaults.get(item.id) === item;
+  return item.isLatest !== false;
+}
+function selectedCatalogPackage(item) {
+  return catalogPackageSelection && typeof item.file === 'string' && /^[a-f0-9]{64}$/.test(item.sha256)
+    ? { file: item.file, sha256: item.sha256 } : null;
 }
 function packageUrl(item, download = false) {
   const url = new URL('/api/package', window.location.origin);
@@ -111,7 +119,7 @@ function packageUrl(item, download = false) {
   return url;
 }
 function unavailableMessage(item) {
-  if (item.signedProduct) return '请使用支持签名网页安装的新版逐风浏览器';
+  // if (item.signedProduct) return '请使用支持签名网页安装的新版逐风浏览器';
   return '没有普通插件安装接口';
 }
 function callChrome(target, method, ...args) {
@@ -331,7 +339,9 @@ function render() {
     title.append(hint);
     const identity = document.createElement('div');
     identity.className = 'file-name';
-    identity.textContent = `ID：${item.id}${item.isLatest ? ' · 默认安装包' : ''}`;
+    const isDefault = mode === 'catalog' && catalogPackageSelection && desktopDefaults.has(item.id)
+      ? catalogFileAllowed(item) : item.isLatest;
+    identity.textContent = `ID：${item.id}${isDefault ? ' · 默认安装包' : ''}`;
     title.append(identity);
     row.insertCell().textContent = item.version;
     row.insertCell().textContent = formatBytes(item.size);
@@ -351,8 +361,9 @@ function render() {
       actions.textContent = unavailable || unavailableMessage(item);
     } else if (!catalogFileAllowed(item)) {
       actions.textContent = '目录通道仅支持默认包';
-    } else if (!current) actions.append(button('安装', () => void install(item)));
-    else {
+    } else if (!current && (catalogFileAllowed(item) || selectedCatalogPackage(item))) {
+      actions.append(button('安装', () => void install(item)));
+    } else {
       if (upgrade && canUpdate(item)) actions.append(prepared.get(item.id) === item.sha256
         ? button('升级', () => void applyUpdate(item))
         : button('准备升级', () => void checkUpdate(item)));
@@ -381,6 +392,8 @@ async function refresh({ internal = false } = {}) {
   if (busy && !internal) return false;
   const previousBusy = busy;
   catalogReady = false;
+  catalogPackageSelection = false;
+  desktopDefaults.clear();
   setBusy(true);
   try {
     const catalog = await fetchJson(`/api/catalog?platform=${platform}&all=1`);
@@ -393,6 +406,8 @@ async function refresh({ internal = false } = {}) {
     statusErrors.clear();
     installed = new Map();
     if (apiReady()) {
+      const capabilities = platform === 'desktop' && typeof chrome.webstorePrivate.getCatalogCapabilities === 'function'
+        ? readChrome(chrome.webstorePrivate, 'getCatalogCapabilities').catch(() => null) : null;
       try {
         const all = await readChrome(chrome.management, 'getAll');
         if (!Array.isArray(all)) throw new Error('安装状态响应格式无效');
@@ -403,6 +418,14 @@ async function refresh({ internal = false } = {}) {
       } catch (error) {
         for (const item of packages.filter(item => installMode(item) === 'catalog'))
           statusErrors.set(item.id, `读取安装状态失败：${error.message}`);
+      }
+      catalogPackageSelection = (await capabilities)?.packageSelection === true;
+      if (catalogPackageSelection) {
+        for (const item of packages.filter(item => typeof item.isLatest === 'boolean')) {
+          const previous = desktopDefaults.get(item.id);
+          if (!previous || newer(item.version, previous.version) ||
+              !newer(previous.version, item.version) && item.file < previous.file) desktopDefaults.set(item.id, item);
+        }
       }
     }
     const signedItems = [...new Map(packages.filter(item => installMode(item) === 'signed').map(item => [item.id, item])).values()];
@@ -420,7 +443,7 @@ async function refresh({ internal = false } = {}) {
     const summary = `当前平台：${platformLabels[platform]}。已显示 ${packages.length} 个 CRX 文件，共 ${new Set(packages.map(item => item.id)).size} 个扩展 ID。` +
       (catalogFileCount > packages.length ? ` 已隐藏 ${catalogFileCount - packages.length} 个平台不匹配或未声明支持平台的文件。` : '') +
       (packages.length && !packages.some(item => installMode(item))
-        ? ' 请使用新版逐风浏览器。公网地址可安装带逐风发布签名的扩展，普通 CRX 请从本机商店安装。' : '');
+        ? ' 请使用新版逐风浏览器。公网地址可安装带逐风发布签名的扩展，普通 CRX 请从局域网商店安装。' : '');
     show(catalog.errors?.length ? `有 ${catalog.errors.length} 个 CRX 无效：${catalog.errors.map(e => e.file + ' (' + e.error + ')').join('，')}` :
       statusErrors.size ? `${summary} 有 ${statusErrors.size} 个插件的安装状态读取失败，请刷新重试。` : summary);
     return true;
@@ -432,14 +455,17 @@ async function refreshAfter(message) {
   show(refreshed ? message : `${message}目录刷新失败，请点击刷新重试。`);
 }
 async function install(item) {
-  if (busy || !catalogReady || !installMode(item) || installed.has(item.id) || operationError(item) || !catalogFileAllowed(item)) return;
+  if (busy || !catalogReady || !installMode(item) || installed.has(item.id) || operationError(item)) return;
   if (installMode(item) === 'signed') return installSigned(item);
+  const catalogPackage = selectedCatalogPackage(item);
+  if (!catalogPackage && !catalogFileAllowed(item)) return;
   const fallback = '等待浏览器核验与确认…';
   const progress = trackProgress(item, 'install', fallback);
   beginInstallProgress(item, 'install', !!progress);
   // Privileged entry must run synchronously in the click activation.
   const pending = callChrome(chrome.webstorePrivate, 'beginInstallWithManifest3', {
     id: item.id, manifest: JSON.stringify(item.manifest), localizedName: item.name,
+    ...(catalogPackage && { catalogPackage }),
     ...(progress && { operationId: progress.operationId }),
   });
   setBusy(true); show(progress ? '准备取包…' : fallback);
@@ -557,11 +583,11 @@ async function loadRuntime() {
   if (!panel) return;
   try {
     const runtime = await fetchJson('/api/runtime');
-    const snapshot = JSON.stringify([runtime.localUrl, runtime.lanUrl, runtime.tunnel]);
+    const snapshot = JSON.stringify([runtime.lanUrl, runtime.tunnel]);
     if (snapshot === lastRuntime) return;
     lastRuntime = snapshot;
     panel.replaceChildren();
-    for (const [label, address] of [['本机', runtime.localUrl], ['局域网', runtime.lanUrl],
+    for (const [label, address] of [['局域网', runtime.lanUrl],
       ['公网', runtime.tunnel?.state === 'ready' ? runtime.tunnel.publicUrl : null]]) {
       if (!address) continue;
       const url = new URL(address);
@@ -573,7 +599,7 @@ async function loadRuntime() {
     }
     const state = runtime.tunnel?.state;
     if (state !== 'ready') panel.append({ starting: '公网隧道正在连接…', disabled: '公网隧道未开启',
-      failed: '公网隧道不可用，本机与局域网仍可访问；请运行 start.* status 或查看日志', stopped: '服务正在停止' }[state] || '公网状态未知');
+      failed: '公网隧道不可用；请使用局域网地址，或运行 start.* status 查看状态', stopped: '服务正在停止' }[state] || '公网状态未知');
   } catch {
     lastRuntime = '';
     panel.textContent = '无法连接商店服务，请运行 start.* status 检查，或运行 start.* 启动。';
